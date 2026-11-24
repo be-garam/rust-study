@@ -191,3 +191,103 @@ error: could not compile `playground` (bin "playground") due to 1 previous error
         - `let x = 10_i32`: 값 쪽에 타입을 적음 → 변수 `x`의 타입이 값에서 추론됨
     - `<CLAUDE check>` 접미사가 쓸모 있는 경우: 타입을 적을 변수가 없을 때, 예: `println!("{}", 10_u8)`
     - `<CLAUDE check>` 양쪽에 서로 다른 타입을 적으면 컴파일 에러: `let x: i64 = 10_i32;`
+
+## Arithmetic(연산)
+```rust
+fn interproduct(a: i32, b: i32, c: i32) -> i32 {
+    // return (a * b).saturating_add(b * c).saturating_add(c * a);
+    return a * b + b * c + c * a;
+}
+
+fn main() {
+    println!("결과: {}", interproduct(120, 100, 248));
+}
+```
+- i32
+    ```zsh
+    결과: 66560
+    ```
+- i16
+    ```zsh
+    thread 'main' (14) panicked at src/main.rs:2:12:
+    attempt to add with overflow
+    stack backtrace:
+    0: __rustc::rust_begin_unwind
+                at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/std/src/panicking.rs:676:5
+    1: core::panicking::panic_fmt
+                at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/panicking.rs:80:14
+    2: core::panicking::panic_const::panic_const_add_overflow
+                at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/panicking.rs:175:17
+    3: playground::interproduct
+                at ./src/main.rs:2:12
+    4: playground::main
+                at ./src/main.rs:6:28
+    5: <fn() as core::ops::function::FnOnce<()>>::call_once
+                at ./.rustup/toolchains/stable-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/ops/function.rs:250:5
+    note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+    ```
+- i16 with saturating(푹 적시다)_add
+    ```zsh
+    결과: 32767
+    ```
+- 오버플로우: C 및 C++에서 부호있는 정수의 오버플로는 실제로 정의되지 않으며, 다른 플랫폼이나 컴파일러에서 다른 작업을 실행할 수 있습니다. Rust에서는 정수 오버플로 시의 동작이 정의되어 있음
+    - `<CLAUDE check>` "정의되어 있음"의 내용: 디버그 빌드(`cargo run`)에서는 패닉(에러 메시지를 내고 즉시 멈춤), 릴리스 빌드(`cargo run --release`)에서는 넘친 윗자리를 버리고 돌아감(wrap), 어느 쪽이든 결과가 정해져 있다는 뜻
+    - 2^16 = 65,536(생각보다 작네)이다 보니 66_560이 들어오게 되면 overflow error를 주는 것으로 보임
+        - `<CLAUDE check>` 고칠 점 1: `i16`의 한계는 65,536이 아니라 32,767, 65,536가지를 음수와 양수에 반씩 나누므로 범위는 -32,768 ~ 32,767 (0~65,535는 부호 없는 `u16`의 범위)
+        - `<CLAUDE check>` 고칠 점 2: 최종 결과 66,560에 도달해서 넘친 것이 아니라 계산 도중에 넘침
+            - 1. `a * b` = 120 × 100 = 12,000 → 범위 안
+            - 2. `b * c` = 100 × 248 = 24,800 → 범위 안
+            - 3. 12,000 + 24,800 = 36,800 → 32,767 초과, 여기서 패닉
+            - 에러 메시지가 `attempt to add with overflow`(덧셈에서 넘침)이고 위치가 `main.rs:2:12`(첫 번째 `+`가 있는 식)인 것과 일치
+        - `<CLAUDE check>` 계산은 한 단계씩 진행되고 단계마다 결과가 타입 범위 안에 있어야 함, 최종 답이 범위 안이어도 중간 결과가 넘치면 오버플로
+- `i32` → `i16`시에는 overflow를 잘 찾아내는 것으로 보임
+    - `<CLAUDE check>` 찾아낸 것은 맞지만 찾아낸 시점은 컴파일이 아니라 실행 중
+        - 근거: `thread 'main' panicked at ...`는 실행 중인 프로그램이 내는 메시지(패닉), 컴파일 에러라면 `error: ...`와 `could not compile`이 나오고 프로그램이 시작되지 않음
+        - 찾아낸 주체: 컴파일러가 아니라, 디버그 빌드에서 컴파일러가 계산마다 함께 넣어 둔 "넘쳤는지 확인하는 코드"
+        - 같은 코드를 릴리스 빌드로 돌리면 확인 코드가 빠져 패닉 없이 `결과: 1024` 출력 (66,560 - 65,536 = 1,024, 직접 돌려 확인한 값)
+    - Q. i16은 -32,768~32,767이라고 하지 않았어? 왜 1024는 65,536를 기준으로 찍히는거야?
+        - `<CLAUDE check>` 둘 다 맞는 수이고 뜻이 다름: 32,767은 담을 수 있는 가장 큰 값, 65,536은 담을 수 있는 값의 가짓수(-32,768부터 32,767까지 세면 65,536개)
+        - `<CLAUDE check>` wrap = 값들이 원형으로 이어진 것처럼 동작: 32,767 다음 칸이 -32,768, 한 바퀴가 65,536칸 → 넘치면 한 바퀴만큼인 65,536이 빠짐
+        - `<CLAUDE check>` 시계 비유: 10시에서 5시간 뒤는 15시가 아니라 3시(15 - 12), 빼는 수 12는 가장 큰 눈금이 아니라 눈금의 개수
+        - `<CLAUDE check>` 이 예제의 단계별 계산
+            - 1. 12,000 + 24,800 = 36,800 → 32,767을 넘어 한 바퀴 빠짐 → 36,800 - 65,536 = -28,736
+            - 2. -28,736 + 29,760 = 1,024 → 범위 안이라 그대로
+            - 한 번에 보면 66,560 - 65,536 = 1,024
+        - `<CLAUDE check>` 65,536인 이유: 16칸(비트)에는 2^16 = 65,536 이상을 나타내는 윗자리가 들어갈 곳이 없어 그 자리가 버려짐 = 65,536을 빼는 것과 같음
+        - `<CLAUDE check>` 1,024가 찍히는 것은 패닉이 아닌 릴리스 빌드에서의 결과: 디버그 빌드는 1번 단계에서 패닉으로 멈춰 값이 찍히지 않음
+    - Q. 이전에는 overflow(이렇게 표현하는게 맞나?)를 못 잡는다고 한거 같은데 상수 표현식(정의가 구체적으로 뭐지?)의 overflow는 찾아낼 수 있네? 찾아낼 수 있는 기준이 뭐가 되는거지? 
+        - `<CLAUDE check>` overflow라는 표현 맞음
+        - `<CLAUDE check>` 위 `i16` 실행 결과는 "컴파일 때 못 잡는다"의 예: 컴파일은 통과했고 실행 중에 패닉
+        - `<CLAUDE check>` 상수 표현식 = 코드에 적힌 숫자(상수)들만으로 이루어져 실행하지 않아도 컴파일러가 답을 계산할 수 있는 식, 예: `120 * 100 + 100 * 248`
+        - `<CLAUDE check>` 기준: 컴파일러가 실행 전에 그 식의 값을 계산해 볼 수 있는가
+            - 적힌 숫자 자체가 범위 초과 (`let x: u8 = 300;`) → 컴파일 에러
+            - 적힌 숫자들끼리의 계산이 범위 초과 (`let r: i16 = 120 * 100 + 100 * 248 + 248 * 120;`) → 컴파일 에러 (`this arithmetic operation will overflow`)
+            - 함수의 인자나 입력처럼 밖에서 들어오는 값의 계산 (`a * b + b * c`) → 컴파일 통과, 실행 중에 디버그는 패닉·릴리스는 wrap
+        - `<CLAUDE check>` 예제가 계산을 `interproduct` 함수로 따로 뺀 이유: 함수 안에서 컴파일러가 아는 것은 "`a`, `b`, `c`는 어떤 `i16`"뿐이고 실제 값은 호출될 때 정해짐 → 미리 계산할 수 없어 통과, 같은 식을 `main`에 숫자로 직접 쓰면 컴파일 에러가 나서 실행 중 오버플로를 보여 줄 수 없음
+        - `<CLAUDE check>` 지난번 설명("계산이 끼면 일반적으로 못 잡음")의 보완: 적힌 숫자들끼리만의 계산은 컴파일러가 잡음, 못 잡는 것은 값이 밖에서 들어오는 계산
+- Q. `saturating_add`는 어떤 의미인거지? 푹 적시는? 그리고 overflowing, carrying 이렁 것도 있나? method synctax로 사용되네? add, multiple 등에 대해서 쓰일 수 있는건가? 각각 어떻게 계산을 하는거지? 곱셉의 덧셈이 0이 있는데 32_767과 같이 끝자리 7이 나온걸 보니 넘은걸 뭔가 돌리는 느낌 같긴한데 
+    - `<CLAUDE check>` saturate = 여기서는 "포화": 가득 차서 더는 올라가지 않는 상태, 컵에 물을 더 부어도 가득 찬 높이에서 멈추는 것
+    - `<CLAUDE check>` `saturating_add` = 더한 결과가 범위를 넘으면 그 타입의 최댓값(아래로 넘으면 최솟값)에서 멈추는 덧셈
+    - `<CLAUDE check>` "넘은 걸 돌리는 느낌"은 틀린 추측: 돌리는 것은 `wrapping_add`, 32,767은 돌아서 나온 수가 아니라 `i16`의 최댓값(2^15 - 1) 그 자체, 끝자리 7은 우연
+    - `<CLAUDE check>` 주석 처리된 식의 계산 순서
+        - 1. `a * b` = 12,000
+        - 2. `.saturating_add(b * c)`: 12,000 + 24,800 = 36,800 → 범위 초과 → 32,767에서 멈춤
+        - 3. `.saturating_add(c * a)`: 32,767 + 29,760 → 범위 초과 → 그대로 32,767
+        - 곱셈 `a * b`, `b * c`, `c * a`는 여전히 보통 `*`: 이번에는 범위 안이라 통과, 곱셈에서 넘치면 디버그 빌드에서 패닉
+    - `<CLAUDE check>` 넘칠 때의 동작을 직접 고르는 메서드 종류 (12,000 + 24,800을 `i16`으로 계산한 실제 결과)
+        - `wrapping_add`: 넘친 윗자리를 버리고 돌아감 → `-28736` (36,800 - 65,536)
+        - `saturating_add`: 최댓값/최솟값에서 멈춤 → `32767`
+        - `checked_add`: 넘치면 "값 없음"을 돌려줌 → `None` (안 넘치면 `Some(값)`, `Option` 단원에서 다룰 내용)
+        - `overflowing_add`: 돌아간 값과 "넘쳤는지 여부"를 함께 돌려줌 → `(-28736, true)`
+        - `carrying_add`: 있음, 여러 칸을 이어 붙여 아주 큰 수를 직접 만들 때 쓰는 특수 용도(자리올림을 주고받는 덧셈), 지금은 몰라도 되는 것
+    - `<CLAUDE check>` 덧셈 외에도 가능: `add` 자리에 `sub`(뺄셈), `mul`(곱셈) 등을 넣은 `saturating_mul`, `wrapping_sub`, `checked_mul` 등이 같은 규칙으로 존재
+    - `<CLAUDE check>` 메서드 문법 맞음: `값.메서드(인자)` 형태로 Python의 `"abc".upper()`와 같은 방식, Rust에서는 숫자도 메서드를 가짐 (`12000_i16.saturating_add(24800)`)
+- Q. (확인 문제) `u8`인 `a = 200`, `b = 100`이 함수 인자로 들어왔을 때 `a + b`(디버그), `a.wrapping_add(b)`, `a.saturating_add(b)`의 결과는? → 디버그에서는 overflow err이고 wrapping은 44, saturating은 127이라는 거네?
+    - `<CLAUDE check>` `a + b`(디버그): 맞음, 300이 255를 넘어 실행 중 패닉(`attempt to add with overflow`)
+    - `<CLAUDE check>` `wrapping_add`: 맞음, 300 - 256 = 44 (빼는 수는 최댓값 255가 아니라 가짓수 256)
+    - `<CLAUDE check>` `saturating_add`: 틀림, 127이 아니라 255
+        - 127은 부호 있는 `i8`의 최댓값 (256가지를 음수와 양수에 반씩 나눠 -128 ~ 127)
+        - `u8`은 부호가 없어 256가지를 전부 0 이상에 써서 0 ~ 255 → 멈추는 지점은 255
+    - `<CLAUDE check>` 타입 이름으로 범위 구하는 법 (N = 비트 수)
+        - `uN`: 0 ~ 2^N - 1 (`u8`: 0 ~ 255, `u16`: 0 ~ 65,535)
+        - `iN`: -2^(N-1) ~ 2^(N-1) - 1 (`i8`: -128 ~ 127, `i16`: -32,768 ~ 32,767)
