@@ -419,4 +419,181 @@ fn main() {
         - 바이트 배치: 0번 = `a`, 1~3번 = `한`, 4~7번 = `🪐`
         - `1..4`는 1번부터 시작하므로 0번의 `a`는 포함되지 않음, `"a한"`이 나오는 범위는 `0..4`
     - `<CLAUDE check>` `&s[1..3]`: 맞음, 1~2번 바이트는 `한`의 중간에서 끝나 패닉 (`end byte index 3 is not a char boundary; it is inside '한' (bytes 1..4 of string)`), 정확한 이름은 에러가 아니라 실행 중 패닉
-- 
+
+
+## 타입 추론
+- rust는 변수가 어떻게 사용되는지를 통해 해당 변수의 타입을 추론
+```rust
+fn takes_u32(x: u32) {
+    println!("u32: {x}");
+}
+
+fn takes_i8(y: i8) {
+    println!("i8: {y}");
+}
+
+fn main() {
+    let x = 10;
+    let y = 20;
+
+    takes_u32(x);
+    takes_i8(y);
+    // takes_u32(y);
+}
+```
+- 그냥
+```zsh
+u32: 10
+i8: 20
+```
+- 주석 제거시
+```zsh
+   Compiling playground v0.0.1 (/playground)
+error[E0308]: mismatched types
+  --> src/main.rs:15:15
+   |
+15 |     takes_u32(y);
+   |     --------- ^ expected `u32`, found `i8`
+   |     |
+   |     arguments to this function are incorrect
+   |
+note: function defined here
+  --> src/main.rs:1:22
+   |
+ 1 | #![allow(unused)] fn takes_u32(x: u32) {
+   |                      ^^^^^^^^^ ------
+help: you can convert an `i8` to a `u32` and panic if the converted value doesn't fit
+   |
+15 |     takes_u32(y.try_into().unwrap());
+   |                ++++++++++++++++++++
+
+For more information about this error, try `rustc --explain E0308`.
+error: could not compile `playground` (bin "playground") due to 1 previous error
+```
+- 결론적으로 함수 입력으로 i8로 배정한 요소를 다시 가져와 타입변경을 하려하니 에러가 난 것으로 보임
+    - `<CLAUDE check>` 절반 맞는 이해: "`y`가 `i8`로 정해졌다"까지는 맞음, 에러의 원인은 타입 변경을 시도해서가 아니라 `i8`인 `y`를 `u32`만 받는 함수에 그대로 넘겨서 (`expected u32, found i8`)
+    - `<CLAUDE check>` Rust는 타입을 자동으로 바꿔 주지 않음: 20은 `u32`에도 들어가는 값이지만 `i8`과 `u32`는 다른 타입이라 거부, Python이 `1 + 2.5`에서 정수를 실수로 알아서 바꿔 주는 것과 다름
+    - `<CLAUDE check>` 이 예제의 추론 순서 (전부 컴파일 중)
+        - 1. `let x = 10;` → `x`는 "정수 종류, 어느 정수인지는 미정"
+        - 2. `let y = 20;` → `y`도 "정수 종류, 미정"
+        - 3. `takes_u32(x);` → 이 함수의 인자는 `u32` → `x`가 `u32`로 확정
+        - 4. `takes_i8(y);` → `y`가 `i8`로 확정
+        - 5. 값 10이 `u32`에, 20이 `i8`에 들어가는지 확인 → 통과
+        - 6. (주석 제거 시) `takes_u32(y);` → `y`는 이미 `i8`, 변수의 타입은 하나뿐 → `u32`와 불일치 → 컴파일 에러
+    - Q. 타입이 빈 상태로 선언된다고 하면 자동으로 할당되는거는 macro?(println!)이나 함수에서 인자로 사용되는게 기준이라 생각하면 되나? 
+        - 혹시 확인을 해보니 `fn takes_i8(y) {}`로 함수 선언을 하니 `error: expected one of `:`, `@`, or `|`, found `)``를 원하는걸로 보이네
+        - 그리고 그러면 예를 들어 ` let x = 10; let x = 3.14;`를 하는건 가능한가? 덮어쓰기 개념이 되는거야? 아니면 어떤 처리가 되는거지? 
+        - `<CLAUDE check>` 함수 인자는 맞는 기준, `println!`은 기준이 아님: `println!`은 출력할 수 있는 타입이면 무엇이든 받으므로 타입을 좁히는 단서가 되지 않음
+        - `<CLAUDE check>` 컴파일러가 쓰는 단서 (위에서부터 차례로 적용)
+            - 1. 넣는 값의 모양: `10`은 정수 종류, `3.14`는 실수 종류, `"a"`는 `&str`
+            - 2. 그 변수의 쓰임새 중 타입이 적혀 있는 곳: 함수에 인자로 넘김(함수 선언에 타입이 있음), 타입이 정해진 다른 변수와 계산·비교·대입
+            - 3. 끝까지 단서가 없으면 기본값: 정수는 `i32`, 실수는 `f64`
+        - `<CLAUDE check>` `fn takes_i8(y) {}` 실험의 의미: 함수의 인자 타입(과 반환 타입)은 생략할 수 없는 문법, 추론은 함수 몸통 안의 `let` 변수에만 적용
+            - 이유: 함수 선언에 적힌 타입이 추론의 출발점(확정된 단서) 역할, 여기까지 추론에 맡기면 한 곳을 고쳤을 때 멀리 떨어진 코드의 타입까지 바뀔 수 있음
+        - `<CLAUDE check>` `let x = 10; let x = 3.14;`는 가능, 덮어쓰기가 아니라 섀도잉(shadowing, 가리기)
+            - 두 번째 `let`은 같은 이름의 새 변수를 하나 더 만듦, 새 변수라서 타입이 달라도 됨
+            - 그 줄부터 `x`라는 이름은 새 변수(3.14)를 가리키고 앞의 `x`(10)는 이름으로 부를 방법이 없어짐(가려짐)
+            - 직접 확인: 사이에 `println!("{x}");`를 넣으면 `10`, 뒤에서는 `3.14` 출력
+        - `<CLAUDE check>` `let` 없이 `x = 3.14;`만 쓰는 것과의 차이: 이것은 기존 변수에 값을 다시 넣는 대입 → 타입 불일치로 컴파일 에러(`mismatched types`), `mut`이 있어도 마찬가지
+    - Q. 그러면 타입 변경은 안되는건가? 된다고 하면 해당하는 메모리를 버리고 새로운 메모리에 할당하는 걸로 이해하면 되나?
+        - `<CLAUDE check>` 변수의 타입 변경은 불가: 한 번 정해진 변수의 타입은 끝까지 그대로
+        - `<CLAUDE check>` 대신 할 수 있는 것: 값을 다른 타입의 새 값으로 변환
+            - `let z = y as u32;`: `i8`인 `y`의 값으로 `u32` 값을 새로 만들어 `z`에 넣음, `y`는 그대로 `i8`
+            - `takes_u32(y as u32);`로 고치면 위 에러 해결 (직접 확인: `u32: 20` 출력)
+            - 에러 메시지가 권한 `y.try_into().unwrap()`도 변환의 한 방법: 값이 새 타입에 안 들어가면(예: 음수를 `u32`로) 패닉
+        - `<CLAUDE check>` 메모리에 대한 이해는 절반 맞음: "새로운 자리에 새 값이 생긴다"는 맞음, "기존 메모리를 버린다"는 아님 (변환에서는 원래 변수가 그대로 살아 있고, 섀도잉에서도 앞의 값은 가려질 뿐 바로 버려지지 않음)
+        - `<CLAUDE check>` 자리가 달라야 하는 이유: `i8`은 1바이트, `u32`는 4바이트라 같은 자리에 담을 수 없음
+- 즉, 어떤 타입이라도 다 담을 수 있는 타입이 되는게 아닌 명시적 타입 선언이 있던 없던 컴파일러가 생성하는 머신코드(==바이너리코드?)는 동일
+    - `<CLAUDE check>` 맞는 이해
+    - `<CLAUDE check>` 머신 코드(기계어) = CPU가 직접 읽는 명령, 바이너리 = 그 기계어와 데이터(문자열 리터럴 등)가 담긴 실행 파일 → 여기서는 같은 것을 가리킨다고 봐도 무방
+    - 컴파일러는 단지 타입 선언을 생략할 수 있도록 하여 간결한 코드를 쓸 수 있도록 돕는 정도
+    - 정수 리터럴의 타입을 제한하지 않으면 i32를 기본적으로 사용, 부동소수점은 f64를 사용
+- Q. 근데 이걸 보다 보니 보통 막 julia, python에서 쓰는 만 1.33e-23이나 이런 수는 그러면 어떤 타입에 할당해서 일반적으로 사용하는지가 궁금하네, 예시에도 이런 표기가 나온걸 본적이 없어서, 일반적으로 64비트로 보면 되는건가? 
+    - `<CLAUDE check>` 맞는 이해: Rust에서도 `1.33e-23`을 그대로 쓸 수 있고 타입을 적지 않으면 `f64`(64비트), Values 표의 `-10.0e20`이 같은 표기
+    - `<CLAUDE check>` Python의 `float`과 Julia의 기본 `Float64`가 바로 이 64비트 실수 → `f64`는 Python `float`과 같은 것
+    - `<CLAUDE check>` `f32`와의 차이: `f32`는 유효 숫자 약 7자리·크기 약 1e-38 ~ 3e38, `f64`는 약 15~16자리·약 1e-308 ~ 1e308
+    - `<CLAUDE check>` `1.33e-23`은 `f32`에도 들어가는 크기(`1.33e-23_f32`), 정밀도가 낮아질 뿐, 메모리를 아껴야 하는 경우(마이크로컨트롤러, 대량의 수치 데이터)가 아니면 `f64`가 기본 선택
+    - `<CLAUDE check>` 출력 참고: `{}`로는 `0.0000000000000000000000133`, `{:?}`로는 `1.33e-23`
+
+```rust
+fn main() {
+    let x = 3.14;
+    let y = 20;
+    assert_eq!(x, y);
+    // ERROR: `{float} == {integer}` 구현이 없음
+}
+```
+```zsh
+   Compiling playground v0.0.1 (/playground)
+error[E0277]: can't compare `{float}` with `{integer}`
+  --> src/main.rs:15:5
+   |
+15 |     assert_eq!(x, y);
+   |     ^^^^^^^^^^^^^^^^ no implementation for `{float} == {integer}`
+   |
+   = help: the trait `PartialEq<{integer}>` is not implemented for `{float}`
+   = help: the following other types implement trait `PartialEq<Rhs>`:
+             f128
+             f16
+             f32
+             f64
+             i128
+             i16
+             i32
+             i64
+           and 8 others
+
+error[E0308]: mismatched types
+  --> src/main.rs:15:5
+   |
+15 |     assert_eq!(x, y);
+   |     ^^^^^^^^^^^^^^^^ expected floating-point number, found integer
+
+Some errors have detailed explanations: E0277, E0308.
+For more information about an error, try `rustc --explain E0277`.
+error: could not compile `playground` (bin "playground") due to 2 previous errors
+```
+- 이렇게 자동으로 default 타입이 정해지기 때문에, {integer}, {float}로 표시될 수 있음
+    - Q. {}로 표시될 수 있다는 내용이 무슨 말이지 type의 할당 정도로 읽으면 되는건가? compiler가 표시할 뭔가가 된다는 건가? 어떤 의미이지? 
+        - `<CLAUDE check>` "컴파일러가 표시하는 것" 쪽이 맞음: `{integer}`, `{float}`는 코드에 쓰는 문법이 아니라 컴파일러가 에러 메시지에서 쓰는 표기, `println!`의 `{}`와도 무관
+        - `<CLAUDE check>` 뜻: `{integer}` = "정수 종류인 것은 알지만 `i8`, `i32`, `u64` 중 어느 것인지 아직 정해지지 않은 타입", `{float}` = "실수 종류인데 `f32`인지 `f64`인지 미정"
+        - `<CLAUDE check>` 이 에러에서 나온 이유: `x = 3.14`와 `y = 20`은 타입을 좁혀 줄 단서(함수 인자 등)가 없어 미정 상태 → 기본값(`f64`, `i32`)으로 확정하기 전에 비교에서 먼저 에러가 나서 미정 상태 그대로 표시
+        - `<CLAUDE check>` 첫 번째 예제의 에러에는 `u32`, `i8`로 표시된 이유: 함수 인자 덕분에 타입이 이미 확정된 뒤였기 때문
+        - `<CLAUDE check>` `assert_eq!(a, b)` = 두 값이 같은지 확인하고 다르면 패닉을 내는 매크로, 여기서는 실행까지 가지 못하고 컴파일 에러
+        - `<CLAUDE check>` 에러의 원인: 실수와 정수는 서로 다른 타입이라 비교(`==`) 자체가 불가, Python의 `3.14 == 20`은 `False`가 나오지만 Rust는 자동 변환이 없어 컴파일 에러
+        - `<CLAUDE check>` 고치는 법: 한쪽을 변환해 타입을 맞춤, `x == y as f64` (직접 확인: `false`)
+
+### 토론: 섀도잉, 타입 변환, 추론의 한계
+- Q. 섀도잉은 기본적으로 기존 데이터를 지우는거야? x라는 이름은 하나만 가질 수 있는거야? 메모리에 2값이 올라가있는데 x라는 키와의 연결이 업데이트 되어 이전의 x=10부분은 연결을 잃어 다시 가리킬 수 없다는 걸로 이해했는데 맞아?
+    - `<CLAUDE check>` 맞는 이해: 지우지 않음, 값 10과 3.14가 각자의 자리에 따로 있고 `x`라는 이름이 가리키는 대상만 새 변수로 바뀜
+    - `<CLAUDE check>` 이름에 대해: 코드의 한 지점에서 `x`가 가리키는 변수는 하나(가장 최근에 `let`으로 만든 것), 같은 이름의 변수가 여러 개 존재할 수는 있지만 이름으로 부를 수 있는 것은 그중 하나
+    - `<CLAUDE check>` 지워지지 않는다는 확인: 중괄호 블록 안에서 가리면 블록이 끝난 뒤 앞의 `x`가 다시 보임 (직접 돌린 결과: `안쪽: 3.14`, `바깥: 10`)
+        ```rust
+        fn main() {
+            let x = 10;
+            {
+                let x = 3.14;
+                println!("안쪽: {x}");
+            }
+            println!("바깥: {x}");
+        }
+        ```
+    - `<CLAUDE check>` Python과의 비교: Python의 `x = 10` 뒤 `x = 3.14`도 이름의 연결을 바꾸는 방식이라 비슷, 차이는 Python은 연결을 잃은 값을 실행 중에 GC가 치우고 Rust는 "어느 이름이 어느 변수인지"가 컴파일 때 전부 정해짐
+    - `<CLAUDE check>` 가려진 값의 자리가 실제로 언제까지 남는지는 컴파일러가 결정: 더 쓰이지 않으면 최적화로 자리를 아예 만들지 않을 수도 있음
+- Q. let z = y as u32로만 된다는건가? 그러면 python의 to_string 같은게 안된다는 거지?
+    - `<CLAUDE check>` 틀린 추측: 변환 방법은 여러 가지, `as`는 그중 숫자 타입끼리 바꾸는 방법
+    - `<CLAUDE check>` 문자열로 바꾸기도 가능: `y.to_string()` → `"20"`(`String`), Python의 `str(y)`에 해당
+    - `<CLAUDE check>` 문자열을 숫자로: `let n: i32 = "42".parse().unwrap();`, Python의 `int("42")`에 해당
+    - `<CLAUDE check>` Rust에 없는 것은 변환 자체가 아니라 "자동" 변환: 바꾸고 싶으면 코드에 직접 적어야 하고, 어느 방법이든 원래 값은 그대로 두고 새 값을 만듦
+- Q. (확인 문제) 첫 번째 예제에서 `let y = 20;`을 `let y = 200;`으로 바꾸면? → shadowing이라서 아무 문제가 없을거고, {integer}라는 생각을 가지고 있던게 i8을 만나면서 i8로 넣으려고 하는 과정에서 overflow가 일어나 overflow err를 주나?
+    - `<CLAUDE check>` 섀도잉은 이 문제와 무관: 소스 코드의 `20`을 `200`으로 고쳐 쓴다는 뜻이었고 `let y`는 여전히 한 번뿐, 섀도잉은 같은 이름으로 `let`을 두 번 쓸 때만 해당
+    - `<CLAUDE check>` 추론 과정은 맞는 이해: `y`가 "정수 종류, 미정"이었다가 `takes_i8(y)`에서 `i8`로 확정 → 200이 `i8`(-128 ~ 127)에 들어가는지 확인 → 안 들어감
+    - `<CLAUDE check>` 고칠 점: 실행 중의 오버플로 패닉이 아니라 컴파일 에러 (`literal out of range for i8`), 바이너리가 만들어지지 않음
+        - 200이 코드에 직접 적힌 숫자(리터럴)라 컴파일러가 실행 전에 알 수 있기 때문, `let x: u8 = 300;`과 같은 경우
+        - 에러가 표시되는 위치는 `takes_i8(y)`가 아니라 `let y = 200;`의 `200`: 타입을 정해 준 것은 아래 줄이지만 문제가 되는 것은 그 숫자
+- Q. y=200이라 두면 {integer}라는 생각을 가지고 있다가 실제 비트 할당이 이루어지는거였는데, float로 정의되는걸 만나면 {integer}라고 인식하던걸 float로 처리한다는 걸로 이해할 수 있는건가? 이거는 에러로 처리되는 부분은 아니야?
+    - `<CLAUDE check>` 에러로 처리됨: `{integer}`는 정수 타입들(`i8` ~ `u128`, `isize`, `usize`) 중 하나로만 확정될 수 있고 실수로는 바뀌지 않음
+    - `<CLAUDE check>` 직접 확인: `fn takes_f64(v: f64)`에 `let y = 200;`의 `y`를 넘기면 컴파일 에러 `expected f64, found integer`
+    - `<CLAUDE check>` 추론이 하는 일의 범위: 값의 모양(`200`은 정수, `200.0`은 실수)이 먼저 종류를 정하고, 쓰임새는 그 종류 안에서 어느 크기인지만 고름, 종류를 넘나드는 것은 변환이라 직접 적어야 함 (`200.0`으로 쓰거나 `y as f64`)
+    - `<CLAUDE check>` Python과의 차이: Python은 실수가 필요한 자리에 정수를 넣으면 알아서 실수로 바꿔 줌, Rust는 거부
+    - `<CLAUDE check>` "생각을 가지고 있다가 실제 비트 할당"에 대해: `{integer}` 상태는 컴파일러가 코드를 읽는 동안에만 있는 임시 메모, 실행 중인 프로그램에는 존재하지 않음 (실행 시점에는 타입이 이미 확정되어 `i8`이면 1바이트 자리만 있음)
